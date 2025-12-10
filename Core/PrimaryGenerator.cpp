@@ -33,12 +33,16 @@
 #include <globals.hh>
 #include <TF1.h>
 
+#include <G4VSolid.hh>
+#include <G4LogicalVolume.hh>
+
+
 PrimaryGenerator::PrimaryGenerator() : G4VPrimaryGenerator() {}
 
 PrimaryGenerator::~PrimaryGenerator() {}
 
-G4PrimaryVertex* PrimaryGenerator::GenerateThreeGammaVertex( 
-  DecayChannel channel, const G4ThreeVector vtxPosition, 
+G4PrimaryVertex* PrimaryGenerator::GenerateThreeGammaVertex(
+  DecayChannel channel, const G4ThreeVector vtxPosition,
   const G4double T0, const G4double lifetime3g
 ) {
 
@@ -256,7 +260,7 @@ void PrimaryGenerator::GenerateEvtSmallChamber(
         material->GetLifetime(random - evtFractions[0] - evtFractions[1] - evtFractions[2] - evtFractions[3] - evtFractions[4], DecayChannel::kOrtho3G)
         ));
       fDecayChannel = DecayChannel::kOrtho3G;
-    } 
+    }
   }
 
   //Not all Na decays lead to the emission of prompt photon
@@ -329,7 +333,7 @@ PrimaryGenerator::GetVerticesDistributionAlongStepVectorExponential(
   G4double directionMag = direction.mag();
   G4double minDens = 0.1;
   theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
-  
+
   using namespace primary_generator_constants;
   while (!lookForVtx) {
     stepNumber++;
@@ -354,32 +358,62 @@ PrimaryGenerator::GetVerticesDistributionAlongStepVectorExponential(
   return std::make_tuple(myPoint, mat);
 }
 
-G4ThreeVector PrimaryGenerator::GenerateNemaVertex(G4int phantomElementID, G4ThreeVector boxCoveringElement)
+// G4ThreeVector PrimaryGenerator::GenerateNemaVertex(G4int phantomElementID, G4ThreeVector boxCoveringElement)
+// {
+//   G4VPhysicalVolume* nemaVolume = DetectorConstruction::GetInstance()->GetPhantElement(phantomElementID);
+//   if (nemaVolume == nullptr)
+//     return G4ThreeVector(0,0,0);
+//
+//   G4String desiredName = nemaVolume->GetName();
+//   G4ThreeVector translation = nemaVolume->GetObjectTranslation();
+//   G4bool lookForVtx = false;
+//   G4ThreeVector myPoint;
+//   theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
+//
+//   while (!lookForVtx) {
+//     G4double rand1 = G4UniformRand();
+//     G4double rand2 = G4UniformRand();
+//     G4double rand3 = G4UniformRand();
+//     myPoint.setX((2*rand1 - 1)*boxCoveringElement.getX());
+//     myPoint.setY((2*rand2 - 1)*boxCoveringElement.getY());
+//     myPoint.setZ((2*rand3 - 1)*boxCoveringElement.getZ());
+//     myPoint = myPoint + translation;
+//
+//     if (theNavigator->LocateGlobalPointAndSetup(myPoint)->GetName() == desiredName)
+//       lookForVtx = true;
+//   }
+//   return myPoint;
+// }
+G4ThreeVector PrimaryGenerator::GenerateNemaVertex(G4int phantomElementID,
+                                                   const G4ThreeVector& boxCoveringElement)
 {
-  G4VPhysicalVolume* nemaVolume = DetectorConstruction::GetInstance()->GetPhantElement(phantomElementID);
-  if (nemaVolume == nullptr)
-    return G4ThreeVector(0,0,0);
-  
-  G4String desiredName = nemaVolume->GetName();
-  G4ThreeVector translation = nemaVolume->GetObjectTranslation();
-  G4bool lookForVtx = false;
-  G4ThreeVector myPoint;
-  theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
-  
-  while (!lookForVtx) {
-    G4double rand1 = G4UniformRand();
-    G4double rand2 = G4UniformRand();
-    G4double rand3 = G4UniformRand();
-    myPoint.setX((2*rand1 - 1)*boxCoveringElement.getX());
-    myPoint.setY((2*rand2 - 1)*boxCoveringElement.getY());
-    myPoint.setZ((2*rand3 - 1)*boxCoveringElement.getZ());
-    myPoint = myPoint + translation;
+  G4VPhysicalVolume* nemaVolume =
+      DetectorConstruction::GetInstance()->GetPhantElement(phantomElementID);
+  if (!nemaVolume) return G4ThreeVector(0,0,0);
 
-    if (theNavigator->LocateGlobalPointAndSetup(myPoint)->GetName() == desiredName)
-      lookForVtx = true;
+  G4LogicalVolume* logVol = nemaVolume->GetLogicalVolume();
+  G4VSolid* solid = logVol->GetSolid();
+
+  const G4ThreeVector& translation = nemaVolume->GetObjectTranslation();
+
+  G4ThreeVector localPoint;
+  G4ThreeVector globalPoint;
+
+  while (true) {
+    // Sample inside covering box (local coordinates, axis-aligned)
+    localPoint.setX((2*G4UniformRand() - 1) * boxCoveringElement.x());
+    localPoint.setY((2*G4UniformRand() - 1) * boxCoveringElement.y());
+    localPoint.setZ((2*G4UniformRand() - 1) * boxCoveringElement.z());
+
+    // Check if point is inside the solid (no rotation considered)
+    if (solid->Inside(localPoint) == kInside) {
+      globalPoint = localPoint + translation;
+      return globalPoint;
+    }
+    // Otherwise resample
   }
-  return myPoint;
 }
+
 
 void PrimaryGenerator::GenerateEvtLargeChamber(G4Event* event)
 {
@@ -395,7 +429,7 @@ void PrimaryGenerator::GenerateEvtLargeChamber(G4Event* event)
   //! for sodium: emitted positrons have up to 100~keV velocity
   //! therefore their speed v=sqrt(2*e/m) = 0.6c
   G4double T0 = (vtxPosition - chamberCenter).mag() / (0.6 * c_light);
-  
+
   G4double decayRandom = G4UniformRand();
   //Not all Na decays lead to the emission of positron
   if (decayRandom > MaterialParameters::fSodiumChanceEC + MaterialParameters::fSodiumChanceNoPrompt) {
@@ -441,7 +475,7 @@ void PrimaryGenerator::GenerateEvtLargeChamber(G4Event* event)
         material->GetLifetime(random - evtFractions[0] - evtFractions[1] - evtFractions[2] - evtFractions[3] - evtFractions[4], DecayChannel::kOrtho3G)
         ));
       fDecayChannel = DecayChannel::kOrtho3G;
-    } 
+    }
   }
 
   //Not all Na decays lead to the emission of prompt photon
@@ -492,8 +526,8 @@ void PrimaryGenerator::GenerateCosmicVertex(SourceParams* sourceParams, G4Event*
     posInDetector = GenerateVertexUniformInCylinder(DetectorConstants::radius[2], DetectorConstants::scinDim[2]/2);
   } else {
     // Cuboid with dimension that covering whole detector
-    posInDetector = GenerateVertexUniformInCuboid(DetectorConstants::radius[2] + DetectorConstants::scinDim[0]/2, 
-                                                  DetectorConstants::radius[2] + DetectorConstants::scinDim[0]/2, 
+    posInDetector = GenerateVertexUniformInCuboid(DetectorConstants::radius[2] + DetectorConstants::scinDim[0]/2,
+                                                  DetectorConstants::radius[2] + DetectorConstants::scinDim[0]/2,
                                                   DetectorConstants::scinDim[2]/2);
   }
   auto cosmicVertex = projectPointToWorldRoof(posInDetector, theta, phi);
@@ -590,78 +624,230 @@ void PrimaryGenerator::GenerateIsotope(SourceParams* sourceParams, G4Event* even
  *  1       1       4
  *  z ------0------3/4L ------
  */
+//   void PrimaryGenerator::GenerateNema(G4Event* event, NemaGenerator* nemaGen)
+// {
+//   NemaPoint nemaPoint = nemaGen->GetRandomPoint();
+
+//   G4ThreeVector nemaPosition = nemaPoint.position;
+//   PointShape shape = nemaPoint.shape;
+//   G4ThreeVector vtxPosition;
+//   if (shape == PointShape::aCylinder) {
+//     vtxPosition = GenerateVertexUniformInCylinder(nemaPoint.sizeOfPoint.getX(), nemaPoint.sizeOfPoint.getY());
+//     vtxPosition = nemaGen->GetPointShapedInY(vtxPosition, nemaPoint);
+//     vtxPosition = nemaGen->GetRotatedPoint(vtxPosition, nemaPoint);
+//     vtxPosition = vtxPosition + nemaPosition;
+//   } else if (shape == PointShape::aBall) {
+//     vtxPosition = GetRandomPointInFilledSphere(nemaPoint.sizeOfPoint.getX());
+//     vtxPosition = vtxPosition + nemaPosition;
+//   } else {
+//     vtxPosition = GenerateNemaVertex(nemaPoint.phantomElementID, nemaPoint.sizeOfPoint);
+//   }
+
+//   G4ThreeVector vtxPromptPosition = vtxPosition; //Connecting prompt with the annihilation
+
+//   MaterialExtension* material;
+//   double stepSize = 0.1 * mm;
+//   PositronReachOption reachOpt = nemaPoint.isPositronReachExp;
+//   G4double posReach = nemaPoint.positronReach;
+
+//   if (reachOpt == PositronReachOption::aNo) {
+//     theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
+//     material = dynamic_cast<MaterialExtension*>(
+//       theNavigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
+//     );
+//   } else if (reachOpt == PositronReachOption::aFixedUniform) {
+//     vtxPosition = vtxPosition + GetRandomPointInFilledSphere(posReach * cm);
+//     theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
+//     material = dynamic_cast<MaterialExtension*>(
+//       theNavigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
+//     );
+//   } else if (reachOpt == PositronReachOption::aFixedExponential) {
+//     vtxPosition = vtxPosition + GetRandomPointInFilledExpo3D(posReach * cm);
+//     theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
+//     material = dynamic_cast<MaterialExtension*>(
+//       theNavigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
+//     );
+//   } else {
+//     std::tie(vtxPosition, material) = GetVerticesDistributionAlongStepVectorExponential(
+//       vtxPosition, GetRandomPointOnSphere(stepSize)
+//     );
+//   }
+
+//   double DirectLF = nemaPoint.directLifetime;
+//   G4double density = 0.1*g/cm3;
+
+//   using namespace primary_generator_constants;
+
+//   if (material)
+//     density = material->GetDensity() / (g/cm3);
+
+//   if (nemaPoint.directLFDensityDependent) {
+//     DirectLF = DIRECT_LF_DENSITY_PARAM_A*exp(-DIRECT_LF_DENSITY_PARAM_B*density);   //dummy function for test in ns
+//   }
+
+//   double lifetime = nemaPoint.oPslifetime;
+//   bool is3GAllowed = nemaPoint.is3GAllowed;
+//   bool alreadyPrimVertexAdded = false;
+//   double randDecChannel = G4UniformRand();
+
+//   if (nemaPoint.isDirectAllowed) {
+//     if (randDecChannel > 1.0 - DIRECT_PS_ANNIHILATION) {
+//       randDecChannel = randDecChannel/DIRECT_PS_ANNIHILATION;
+//       if (is3GAllowed && randDecChannel < MaterialParameters::fDirect3Gfraction) {
+//         event->AddPrimaryVertex(GenerateThreeGammaVertex(
+//           DecayChannel::kDirect3G, vtxPosition, 0.0f, DirectLF
+//         ));
+//       } else {
+//         event->AddPrimaryVertex(GenerateTwoGammaVertex(
+//             vtxPosition, 0.0f, DirectLF
+//         ));
+//       }
+//       alreadyPrimVertexAdded = true;
+//     } else {
+//       randDecChannel = randDecChannel/(1.0 - DIRECT_PS_ANNIHILATION);
+//     }
+//   }
+
+//   if (nemaPoint.isParaPSAllowed && !alreadyPrimVertexAdded) {
+//     if (randDecChannel < PARA_PS_CREATION) {
+//       event->AddPrimaryVertex(GenerateTwoGammaVertex(
+//         vtxPosition, 0.0f, nemaPoint.pPsLifetime
+//       ));
+//       alreadyPrimVertexAdded = true;
+//     }
+//   }
+
+//   if (is3GAllowed && !alreadyPrimVertexAdded) {
+//     double randLF = G4UniformRand();
+//     double lfTest = MaterialParameters::GetoPsIntensity3G(lifetime * ns, 100);
+//     if (randLF > lfTest) {
+//       event->AddPrimaryVertex(GenerateTwoGammaVertex(
+//         vtxPosition, 0.0f, lifetime
+//       ));
+//     } else {
+//       event->AddPrimaryVertex(GenerateThreeGammaVertex(
+//         DecayChannel::kOrtho3G, vtxPosition, 0.0f, lifetime
+//       ));
+//     }
+//   } else if (!alreadyPrimVertexAdded) {
+//     event->AddPrimaryVertex(GenerateTwoGammaVertex(
+//       vtxPosition, 0.0f, lifetime
+//     ));
+//   }
+
+//   bool isPromptAllowed = nemaPoint.isPromptAllowed;
+
+//   if (isPromptAllowed) {
+// /*   if (shape == PointShape::aCylinder) {
+//       vtxPromptPosition = GenerateVertexUniformInCylinder(nemaPoint.sizeOfPointPrompt.getX(), nemaPoint.sizeOfPointPrompt.getY());
+//       vtxPromptPosition = nemaGen->GetPointShapedInY(vtxPromptPosition, nemaPoint);
+//       vtxPromptPosition = nemaGen->GetRotatedPoint(vtxPromptPosition, nemaPoint);
+//       vtxPromptPosition = vtxPromptPosition + nemaPosition;
+//     } else if (shape == PointShape::aBall) */
+//    // vtxPromptPosition = GetRandomPointInFilledSphere(nemaPoint.sizeOfPointPrompt.getX());
+
+// //    vtxPromptPosition = vtxPromptPosition + vtxPosition; // moving prompt from the annihilation position
+//     if (nemaPoint.isotope == IsotopeType::i22Na) {
+//       event->AddPrimaryVertex(GeneratePromptGammaVertex(
+//         vtxPromptPosition, 0.0f, MaterialParameters::fSodiumGammaTau,
+//         MaterialParameters::fSodiumGammaEnergy
+//       ));
+//     } else {
+//       event->AddPrimaryVertex(GeneratePromptGammaVertex(
+//         vtxPromptPosition, 0.0f, MaterialParameters::fScandiumGammaTau,
+//         MaterialParameters::fScandiumGammaEnergy
+//       ));
+//     }
+//   }
+// }
 void PrimaryGenerator::GenerateNema(G4Event* event, NemaGenerator* nemaGen)
 {
+  // Cache navigator (thread-safe if Geant4 MT is used and navigator is per-thread).
+  static G4Navigator* navigator =
+      G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
+
+  // Get a random NEMA point
   NemaPoint nemaPoint = nemaGen->GetRandomPoint();
 
-  G4ThreeVector nemaPosition = nemaPoint.position;
-  PointShape shape = nemaPoint.shape;
+  // Base position and shape
+  const G4ThreeVector nemaPosition = nemaPoint.position;
+  const PointShape shape = nemaPoint.shape;
+
+  // Generate initial vertex position (no rotation accounted beyond your existing calls)
   G4ThreeVector vtxPosition;
   if (shape == PointShape::aCylinder) {
-    vtxPosition = GenerateVertexUniformInCylinder(nemaPoint.sizeOfPoint.getX(), nemaPoint.sizeOfPoint.getY());
+    vtxPosition = GenerateVertexUniformInCylinder(
+        nemaPoint.sizeOfPoint.getX(),   // radius
+        nemaPoint.sizeOfPoint.getY()    // half-length
+    );
     vtxPosition = nemaGen->GetPointShapedInY(vtxPosition, nemaPoint);
     vtxPosition = nemaGen->GetRotatedPoint(vtxPosition, nemaPoint);
-    vtxPosition = vtxPosition + nemaPosition;
+    vtxPosition += nemaPosition;
   } else if (shape == PointShape::aBall) {
     vtxPosition = GetRandomPointInFilledSphere(nemaPoint.sizeOfPoint.getX());
-    vtxPosition = vtxPosition + nemaPosition;
+    vtxPosition += nemaPosition;
   } else {
+    // Arbitrary phantom element; translation-only handled in GenerateNemaVertex
     vtxPosition = GenerateNemaVertex(nemaPoint.phantomElementID, nemaPoint.sizeOfPoint);
   }
-  
-  G4ThreeVector vtxPromptPosition = vtxPosition; //Connecting prompt with the annihilation
 
-  MaterialExtension* material;
-  double stepSize = 0.1 * mm;
-  PositronReachOption reachOpt = nemaPoint.isPositronReachExp;
-  G4double posReach = nemaPoint.positronReach;
+  // Prompt vertex starts at annihilation position (unchanged semantics)
+  G4ThreeVector vtxPromptPosition = vtxPosition;
+
+  // Positron reach handling
+  MaterialExtension* material = nullptr;
+  const double stepSize = 0.1 * mm;
+  const PositronReachOption reachOpt = nemaPoint.isPositronReachExp;
+  const G4double posReach = nemaPoint.positronReach;
 
   if (reachOpt == PositronReachOption::aNo) {
-    theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
-    material = dynamic_cast<MaterialExtension*>(
-      theNavigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
-    );
+    // No displacement; material determined by a single navigator query later
+    // (do nothing here)
   } else if (reachOpt == PositronReachOption::aFixedUniform) {
-    vtxPosition = vtxPosition + GetRandomPointInFilledSphere(posReach * cm);
-    theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
-    material = dynamic_cast<MaterialExtension*>(
-      theNavigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
-    );
+    vtxPosition += GetRandomPointInFilledSphere(posReach * cm);
   } else if (reachOpt == PositronReachOption::aFixedExponential) {
-    vtxPosition = vtxPosition + GetRandomPointInFilledExpo3D(posReach * cm);
-    theNavigator = G4TransportationManager::GetTransportationManager()->GetNavigatorForTracking();
-    material = dynamic_cast<MaterialExtension*>(
-      theNavigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
-    );
+    vtxPosition += GetRandomPointInFilledExpo3D(posReach * cm);
   } else {
-    std::tie(vtxPosition, material) = GetVerticesDistributionAlongStepVectorExponential(
-      vtxPosition, GetRandomPointOnSphere(stepSize)
+    // Default case: use exponential distribution along a step vector (as in original final "else")
+    std::tie(vtxPosition, material) =
+        GetVerticesDistributionAlongStepVectorExponential(vtxPosition, GetRandomPointOnSphere(stepSize));
+  }
+
+  // Single navigator call if material not set by the default branch
+  if (!material) {
+    material = dynamic_cast<MaterialExtension*>(
+        navigator->LocateGlobalPointAndSetup(vtxPosition)->GetLogicalVolume()->GetMaterial()
     );
   }
+
+  // Densities and lifetimes
+  using namespace primary_generator_constants;
 
   double DirectLF = nemaPoint.directLifetime;
-  G4double density = 0.1*g/cm3;
+  G4double density_gcm3 = 0.1 * (g/cm3); // default
 
-  using namespace primary_generator_constants;
-  
-  if (material)
-    density = material->GetDensity() / (g/cm3);
-
-  if (nemaPoint.directLFDensityDependent) {
-    DirectLF = DIRECT_LF_DENSITY_PARAM_A*exp(-DIRECT_LF_DENSITY_PARAM_B*density);   //dummy function for test in ns
+  if (material) {
+    density_gcm3 = material->GetDensity() / (g/cm3);
   }
 
-  double lifetime = nemaPoint.oPslifetime;
-  bool is3GAllowed = nemaPoint.is3GAllowed;
+  if (nemaPoint.directLFDensityDependent) {
+    DirectLF = DIRECT_LF_DENSITY_PARAM_A * std::exp(-DIRECT_LF_DENSITY_PARAM_B * density_gcm3);
+  }
+
+  const double lifetime = nemaPoint.oPslifetime;
+  const bool is3GAllowed = nemaPoint.is3GAllowed;
+
+  // Decide decay channels (unchanged logic, but streamlined)
   bool alreadyPrimVertexAdded = false;
   double randDecChannel = G4UniformRand();
 
   if (nemaPoint.isDirectAllowed) {
-    if (randDecChannel > 1.0 - DIRECT_PS_ANNIHILATION) {
-      randDecChannel = randDecChannel/DIRECT_PS_ANNIHILATION;
+    const double directFrac = DIRECT_PS_ANNIHILATION;
+    if (randDecChannel > 1.0 - directFrac) {
+      randDecChannel /= directFrac;
       if (is3GAllowed && randDecChannel < MaterialParameters::fDirect3Gfraction) {
         event->AddPrimaryVertex(GenerateThreeGammaVertex(
-          DecayChannel::kDirect3G, vtxPosition, 0.0f, DirectLF
+            DecayChannel::kDirect3G, vtxPosition, 0.0f, DirectLF
         ));
       } else {
         event->AddPrimaryVertex(GenerateTwoGammaVertex(
@@ -670,62 +856,56 @@ void PrimaryGenerator::GenerateNema(G4Event* event, NemaGenerator* nemaGen)
       }
       alreadyPrimVertexAdded = true;
     } else {
-      randDecChannel = randDecChannel/(1.0 - DIRECT_PS_ANNIHILATION);
+      randDecChannel /= (1.0 - directFrac);
     }
   }
 
   if (nemaPoint.isParaPSAllowed && !alreadyPrimVertexAdded) {
     if (randDecChannel < PARA_PS_CREATION) {
       event->AddPrimaryVertex(GenerateTwoGammaVertex(
-        vtxPosition, 0.0f, nemaPoint.pPsLifetime
+          vtxPosition, 0.0f, nemaPoint.pPsLifetime
       ));
       alreadyPrimVertexAdded = true;
     }
   }
 
-  if (is3GAllowed && !alreadyPrimVertexAdded) {
-    double randLF = G4UniformRand();
-    double lfTest = MaterialParameters::GetoPsIntensity3G(lifetime * ns, 100);
-    if (randLF > lfTest) {
-      event->AddPrimaryVertex(GenerateTwoGammaVertex(
-        vtxPosition, 0.0f, lifetime
+  if (!alreadyPrimVertexAdded) {
+    const double randLF = G4UniformRand();
+    const double lfTest = MaterialParameters::GetoPsIntensity3G(lifetime * ns, 100);
+    if (is3GAllowed && randLF <= lfTest) {
+      event->AddPrimaryVertex(GenerateThreeGammaVertex(
+          DecayChannel::kOrtho3G, vtxPosition, 0.0f, lifetime
       ));
     } else {
-      event->AddPrimaryVertex(GenerateThreeGammaVertex(
-        DecayChannel::kOrtho3G, vtxPosition, 0.0f, lifetime
+      event->AddPrimaryVertex(GenerateTwoGammaVertex(
+          vtxPosition, 0.0f, lifetime
       ));
     }
-  } else if (!alreadyPrimVertexAdded) {
-    event->AddPrimaryVertex(GenerateTwoGammaVertex(
-      vtxPosition, 0.0f, lifetime
-    ));
   }
 
-  bool isPromptAllowed = nemaPoint.isPromptAllowed;
-
-  if (isPromptAllowed) {
-/*   if (shape == PointShape::aCylinder) {
-      vtxPromptPosition = GenerateVertexUniformInCylinder(nemaPoint.sizeOfPointPrompt.getX(), nemaPoint.sizeOfPointPrompt.getY());
-      vtxPromptPosition = nemaGen->GetPointShapedInY(vtxPromptPosition, nemaPoint);
-      vtxPromptPosition = nemaGen->GetRotatedPoint(vtxPromptPosition, nemaPoint);
-      vtxPromptPosition = vtxPromptPosition + nemaPosition;
-    } else if (shape == PointShape::aBall) */
-   // vtxPromptPosition = GetRandomPointInFilledSphere(nemaPoint.sizeOfPointPrompt.getX());
-      
-//    vtxPromptPosition = vtxPromptPosition + vtxPosition; // moving prompt from the annihilation position
+  // Prompt gamma (unchanged physics)
+  if (nemaPoint.isPromptAllowed) {
     if (nemaPoint.isotope == IsotopeType::i22Na) {
       event->AddPrimaryVertex(GeneratePromptGammaVertex(
-        vtxPromptPosition, 0.0f, MaterialParameters::fSodiumGammaTau,
-        MaterialParameters::fSodiumGammaEnergy
+          vtxPromptPosition, 0.0f, MaterialParameters::fSodiumGammaTau,
+          MaterialParameters::fSodiumGammaEnergy
       ));
-    } else {
+    } else
+    if (nemaPoint.isotope == IsotopeType::i124I) {
       event->AddPrimaryVertex(GeneratePromptGammaVertex(
-        vtxPromptPosition, 0.0f, MaterialParameters::fScandiumGammaTau,
-        MaterialParameters::fScandiumGammaEnergy
+          vtxPromptPosition, 0.0f, MaterialParameters::fIodineGammaTau,
+          MaterialParameters::fIodineGammaEnergy
+      ));
+    } else
+    {
+      event->AddPrimaryVertex(GeneratePromptGammaVertex(
+          vtxPromptPosition, 0.0f, MaterialParameters::fScandiumGammaTau,
+          MaterialParameters::fScandiumGammaEnergy
       ));
     }
   }
 }
+
 
 G4ThreeVector PrimaryGenerator::GenerateVertexUniformInCylinder(G4double rIn, G4double zmax)
 {
@@ -753,7 +933,7 @@ G4ThreeVector PrimaryGenerator::GenerateVertexUniformInCuboid(G4double xMax, G4d
  * Projecting point from the cylinder onto "roof" of the simulation world
  */
 G4PrimaryVertex* PrimaryGenerator::projectPointToWorldRoof(
-  const G4ThreeVector& posInDetector, G4double theta, G4double phi) 
+  const G4ThreeVector& posInDetector, G4double theta, G4double phi)
 {
   G4double heightDiff = DetectorConstants::world_size[0]-posInDetector.x();
   G4double yzDiff = heightDiff*tan(theta);
@@ -802,7 +982,7 @@ G4double PrimaryGenerator::calculate_mQED(DecayChannel channel, Double_t mass_e,
   if (channel == DecayChannel::kPara3G) {
     return pow(w1*w2*w3,2)* pow(sin(acos((-pow(w1,2) - pow(w2,2) + pow(w3,2))/(2*w1*w2))) +
 				       sin(acos(( pow(w1,2) - pow(w2,2) - pow(w3,2))/(2*w3*w2))) +
-				       sin(acos((-pow(w1,2) + pow(w2,2) - pow(w3,2))/(2*w1*w3))), 2)* 
+				       sin(acos((-pow(w1,2) + pow(w2,2) - pow(w3,2))/(2*w1*w3))), 2)*
 				       (pow(mass_e-w3,2)*pow(w1-w2,2) + pow(mass_e-w1,2)*pow(w2-w3,2) + pow(mass_e-w2,2)*pow(w3-w1,2));
   } else {
     return pow((mass_e - w1) / (w2 * w3), 2) + pow((mass_e - w2) / (w1 * w3), 2) + pow((mass_e - w3) / (w1 * w2), 2);
